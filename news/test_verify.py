@@ -311,6 +311,33 @@ class Pipeline(unittest.TestCase):
         rows, st = run("4 killed in separate road crashes in Barisal, Munshiganj, Sherpur", "Four people were killed in road crashes in Barisal, Munshiganj and Sherpur on Sunday.")
         self.assertTrue(all(r["confidence"] != "high" for r in rows), [(r["place_text"], r["confidence"]) for r in rows])
 
+    def test_maps_lookup_parsing(self):
+        import json
+        def post_ok(*a):
+            return {"candidates": [{"content": {"parts": [{"text": "Chittagong Metropolitan Magistrate Court | 22.3396 | 91.8328"}]},
+                                    "groundingMetadata": {"groundingChunks": [{"maps": {"title": "Chittagong Metropolitan Magistrate (CMM) Court", "placeId": "p1", "uri": "https://maps.google.com/?cid=1"}}]}}]}
+        got = llm_mod.ask_maps("CMM Court", "court", None, "Chattogram", None, "k", post=post_ok)
+        self.assertEqual((got["lat"], got["lng"], got["place_id"]), (22.3396, 91.8328, "p1"))
+        other = lambda *a: {"candidates": [{"content": {"parts": [{"text": "X | 23.1 | 90.1"}]}, "groundingMetadata": {"groundingChunks": [{"maps": {"title": "Green Valley Pharmacy"}}]}}]}
+        self.assertIsNone(llm_mod.ask_maps("CMM Court", "court", None, "Chattogram", None, "k", post=other))
+        import urllib.error
+        def denied(*a):
+            raise urllib.error.HTTPError("u", 400, "bad", {}, None)
+        self.assertEqual(llm_mod.ask_maps("CMM Court", "court", None, "Chattogram", None, "k", post=denied), "unavailable")
+
+    def test_building_position_uses_all_three_sources(self):
+        from news import places
+        ans = {"district": "Chattogram", "evidence": "x", "building": {"name": "CMM Court", "kind": "court", "lat": 22.3396, "lng": 91.8328}}
+        good = lambda *a: {"title": "CMM Court", "lat": 22.3395, "lng": 91.8329}
+        b = fn._ai_building(ans, None, geo({"cmm court": (22.3394, 91.8330)}), places.engine(), good)
+        self.assertEqual(b["bld"], "agree")
+        self.assertIn("Google Maps", b["bld_note"])
+        self.assertLess(fn._km(b["lat"], b["lng"], 22.3395, 91.8329), 0.05)
+        far = lambda *a: {"title": "CMM Court", "lat": 22.45, "lng": 91.95}
+        self.assertEqual(fn._ai_building(ans, None, geo({"cmm court": (22.3394, 91.8330)}), places.engine(), far)["bld"], "apart")
+        only = fn._ai_building({**ans, "building": {"name": "CMM Court", "kind": "court"}}, None, geo({}), places.engine(), good)
+        self.assertEqual(only["bld"], "maps")
+
     def test_ai_failure_or_no_key_changes_nothing(self):
         self.assertIsNone(llm_mod.ask("t", "x", None))
         def boom(*a):

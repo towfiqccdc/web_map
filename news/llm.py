@@ -142,3 +142,51 @@ def as_sentence(ans):
     parts = [p for p in (ans.get("road_or_landmark"), ans.get("union_or_area"), ans.get("upazila_or_thana")) if p]
     where = ", ".join(parts + ([ans["district"]] if ans.get("district") else []))
     return f"Incident reported in {where}."
+
+
+def ask_maps(name, kind, area, district, near, key, model=DEFAULT_MODEL, post=_post, timeout=40):
+    """Ask Gemini, with Google Maps switched on, where a named building is. Returns {"title", "place_id", "uri", "lat", "lng"}
+    (lat/lng may be None), None when Maps does not know it, or "unavailable" when the tool is not allowed for this key or region."""
+    if not key:
+        return None
+    where = ", ".join(x for x in (area, district, "Bangladesh") if x)
+    body = {"contents": [{"parts": [{"text": f"Find \"{name}\"" + (f" ({kind})" if kind else "") + f" in {where} on Google Maps. "
+                                     "Reply with exactly one line: <official name on Google Maps> | <latitude> | <longitude>. If Google Maps has no such place, reply NOTFOUND."}]}],
+            "tools": [{"googleMaps": {}}], "generationConfig": {"temperature": 0}}
+    if near:
+        body["toolConfig"] = {"retrievalConfig": {"latLng": {"latitude": near[0], "longitude": near[1]}}}
+    try:
+        out = post(ENDPOINT.format(model=model), body, key, timeout)
+    except urllib.error.HTTPError as e:
+        try:
+            detail = json.loads(e.read().decode("utf-8", "ignore")).get("error", {}).get("message", "")
+        except Exception:
+            detail = ""
+        _count(f"maps_http_{e.code}", detail)
+        if e.code == 429:
+            raise RateLimited("maps")
+        return "unavailable" if e.code in (400, 403, 404) else None
+    except Exception as e:
+        _count("maps_network_error", repr(e))
+        return None
+    try:
+        cand = out["candidates"][0]
+        text = "".join(p.get("text", "") for p in cand["content"]["parts"]).strip()
+        chunks = [c.get("maps") for c in (cand.get("groundingMetadata", {}).get("groundingChunks") or []) if c.get("maps")]
+    except Exception:
+        _count("maps_unreadable", str(out)[:160])
+        return None
+    if not chunks or "NOTFOUND" in text.upper():
+        _count("maps_not_found")
+        return None
+    words = [w for w in _norm(name).split() if len(w) > 2]
+    best = next((c for c in chunks if words and sum(w in _norm(c.get("title")) for w in words) >= max(1, (len(words) + 1) // 2)), None)
+    if not best:                                                       # Maps found something else: not the building in the story
+        _count("maps_other_place", str(chunks[0].get("title")))
+        return None
+    nums = re.findall(r"-?\d{1,3}\.\d{3,}", text)
+    la = lo = None
+    if len(nums) >= 2 and 20.5 <= float(nums[0]) <= 26.7 and 87.8 <= float(nums[1]) <= 92.8:
+        la, lo = float(nums[0]), float(nums[1])
+    _count("maps_confirmed")
+    return {"title": best.get("title"), "place_id": best.get("placeId"), "uri": best.get("uri"), "lat": la, "lng": lo}
