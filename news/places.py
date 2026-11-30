@@ -74,6 +74,9 @@ def _km(lat1, lng1, lat2, lng2):
     return (((lng2 - lng1) * kx) ** 2 + ((lat2 - lat1) * 111.0) ** 2) ** 0.5
 
 
+BN_COMMON_WORDS = {"ধাওয়া", "হাট", "বাজার"}
+
+
 class Places:
     def __init__(self, path=DATA):
         with open(path, encoding="utf-8") as fh:
@@ -168,6 +171,8 @@ class Places:
             while ft:
                 i = ft.find(bn, i)
                 if i < 0:
+                    break
+                if bn in {fold_text(w)[0] for w in BN_COMMON_WORDS}:                               # a union that is also an ordinary word ("ধাওয়া" = chase)
                     break
                 if i == 0 or not BN.match(ft[i - 1]):                   # not the tail of a longer word
                     found.append((idx[i], idx[i + len(bn) - 1] + 1, [{**e, "bn": True}]))
