@@ -163,3 +163,13 @@ Every run of the news job writes one row to the `news_runs` table (feeds ok/fail
 and outcomes, new pins by status / confidence / on-route, merged repeats, housekeeping, headlines with no place, all counters as JSON), and
 every new pin carries the `run_key` of the run that created it (`risk_areas.run_key`). Rows are never deleted, so they can be used later for
 performance analysis, e.g. `select date_trunc('day', started_at), sum(new_rows), sum(ai_asked) from news_runs group by 1;`.
+
+## Corrections after the Nadda bus-fire report (30 Nov)
+
+- A neighbourhood pin (e.g. Gulshan) is refined to a more specific place named in the headline ("Nadda, Gulshan") by a map search limited to the
+  district and to 3 km from the neighbourhood centre.
+- A district named only through an upazila ("Chauddagram police station" → Cumilla) now counts as a named district, so a pin elsewhere fails.
+- Bangla words that are also union names ("ধাওয়া" = chase) are not read as places.
+- Nationality words (Afghan, Pakistani, Iranian…) mark a story as foreign.
+- Three or more districts in one story is treated as a round-up (warning, never "verified").
+- The word "office" (passport office, party office) now makes the AI reader check for a building.

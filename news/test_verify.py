@@ -287,6 +287,30 @@ class Pipeline(unittest.TestCase):
         self.assertEqual((b["run_key"], b["new_rows"], b["new_pending"], b["new_held"], b["new_on_route"], b["feeds_failed"]), ("99", 2, 1, 1, 1, 1))
         fn.write_run_history("1", NOW, {}, [], 0, [], 0, 0, 0, request=lambda *a: 1 / 0)       # a failure must not raise
 
+    def test_neighbourhood_pin_is_refined_to_the_named_spot(self):
+        rows, st = run("Bus set on fire in Nadda, Gulshan", "A bus was set on fire in Nadda, Gulshan, Dhaka late on Sunday night, fire service said.",
+                       points={"nadda": (23.7997, 90.4245)})
+        self.assertTrue(rows, st)
+        self.assertLess(fn._km(rows[0]["lat"], rows[0]["lng"], 23.7997, 90.4245), 0.1, rows[0]["place_text"])
+
+    def test_neighbourhood_refine_ignores_far_results(self):
+        rows, st = run("Bus set on fire in Nadda, Gulshan", "A bus was set on fire in Nadda, Gulshan, Dhaka late on Sunday night.",
+                       points={"nadda": (24.9, 91.9)})
+        self.assertTrue(rows)
+        self.assertLess(fn._km(rows[0]["lat"], rows[0]["lng"], 23.7925, 90.4078), 1)
+
+    def test_afghan_school_blast_is_not_mapped(self):
+        rows, st = run("Accidental blast near Afghan school kills 7, injures almost 100", "A blast near a school killed seven people on Sunday, officials said.")
+        self.assertFalse(rows, rows)
+
+    def test_bangla_common_word_is_not_a_union(self):
+        rows, st = run("মহাসড়কে অবরোধ, যানবাহন ভাঙচুর", "নেতাকর্মীরা অবরোধকারীদের ধাওয়া করেন। চৌদ্দগ্রাম থানার ওসি জানান, ঢাকা-চট্টগ্রাম মহাসড়কে যান চলাচল বন্ধ ছিল।")
+        self.assertFalse(any("Pirojpur" in r["place_text"] for r in rows), rows)
+
+    def test_three_districts_is_a_roundup_warning(self):
+        rows, st = run("4 killed in separate road crashes in Barisal, Munshiganj, Sherpur", "Four people were killed in road crashes in Barisal, Munshiganj and Sherpur on Sunday.")
+        self.assertTrue(all(r["confidence"] != "high" for r in rows), [(r["place_text"], r["confidence"]) for r in rows])
+
     def test_ai_failure_or_no_key_changes_nothing(self):
         self.assertIsNone(llm_mod.ask("t", "x", None))
         def boom(*a):

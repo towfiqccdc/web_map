@@ -69,7 +69,7 @@ def run_checks(loc, ctx):
     # 4c. Small or guessed places with no district anywhere in the story are ambiguous (many villages share a name)
     if not named and not td and loc.get("level") in ("union", "upazila", "landmark", "area") and loc.get("source_kind") != "curated":
         out.append(("fail", "small place with no district anywhere in the story (the name may belong to another country or district)"))
-    if len(set(ctx.get("named") or [])) >= 4:
+    if len(set(ctx.get("named") or [])) >= 3:
         out.append(("warn", "article covers many districts (round-up): check each pin"))
 
     # 5. Precision

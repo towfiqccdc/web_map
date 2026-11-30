@@ -737,7 +737,7 @@ FOREIGN_OUTLETS = re.compile(r"\s[-–|]\s*(UrduPoint|Dawn|Geo News|Express Trib
                             r"Tribune India|India Today|Indian Express|Dainik Jagran|Dainik Bhaskar|Amar Ujala|Zee News|News18|Gulf News|Khaleej Times|"
                             r"Arab News|Al Jazeera|Anadolu|Xinhua|Kathmandu Post|Colombo Gazette|Daily Mirror Sri Lanka)\b", re.I)
 FOREIGN = re.compile(r"\b(Uttar Pradesh|Kannauj|Rajasthan|Gujarat|Bihar|Maharashtra|West Bengal|Kerala|Tamil Nadu|Karnataka|Odisha|Haryana|Madhya Pradesh|"
-                     r"Lahore|Karachi|Islamabad|Peshawar|Quetta|Sindh|Balochistan|Khyber|Chak \d+|Iran|Iraq|Syria|Israel|Gaza|Palestin\w*|Lebanon|Yemen|Afghanistan|Pakistan|India|Indian|Nepal|Bhutan|Sri Lanka|Myanmar|"
+                     r"Lahore|Karachi|Islamabad|Peshawar|Quetta|Sindh|Balochistan|Khyber|Chak \d+|Iran|Iraq|Syria|Israel|Gaza|Palestin\w*|Lebanon|Yemen|Afghanistan|Afghan|Pakistan|Pakistani|Iranian|Iraqi|Syrian|Israeli|Lebanese|Yemeni|Nepali|Taliban|India|Indian|Nepal|Bhutan|Sri Lanka|Myanmar|"
                      r"Thailand|Malaysia|Indonesia|China|Japan|Korea|Russia|Ukraine|Turkey|Saudi|Egypt|Nigeria|Kenya|Ethiopia|Sudan|Mexico|"
                      r"Brazil|Peru|Philippines|Vietnam|Kolkata|Delhi|Mumbai|Assam|Tripura|Kashmir|Texas|California|Florida|London|Paris|"
                      r"US|U\.S\.|UK|U\.K\.)\b")
@@ -787,7 +787,7 @@ def find_known_places(title, summary, limit=5):
 LEVEL_SCORE = {"area": 40, "union": 34, "upazila": 30, "city": 18, "district": 14}
 ROLE_SCORE = {"dateline": 30, "locative": 28, "neutral": 0, "origin": -45}
 LEVEL_RADIUS = {"area": 800, "union": 1200, "upazila": 1500, "district": 2000}   # metres: smaller = more honest about how exact the spot is
-REFINE_KM = {"district": 45, "upazila": 15, "union": 8}
+REFINE_KM = {"district": 45, "upazila": 15, "union": 8, "area": 3}
 
 
 def known_hits(text):
@@ -960,7 +960,7 @@ def analyse_story(title, summary, geocoder):
             loc = {"lat": c["lat"], "lng": c["lng"], "place_text": c["place_text"], "radius_m": c["radius_m"], "known": True, "district": c["district"],
                    "name": c["name"], "level": c["level"], "role": c["role"], "ev": _snippet(full, c["pos"], c["end"]), "evsent": c["evsent"],
                    "source_kind": c["source"]}
-            if c["level"] in ("city", "district", "upazila", "union") and not c.get("refined"):
+            if c["level"] in ("city", "district", "upazila", "union", "area") and not c.get("refined"):
                 better = _refine(loc, c, title, summary, geocoder, eng)
                 if better:
                     loc = {**better, "role": c["role"], "ev": loc["ev"] + " … " + better.get("ev", ""), "evsent": c["evsent"]}
@@ -1056,11 +1056,17 @@ def named_districts(text, title_len):
     if not eng:
         return []
     t = blank_routes(text)
-    return [m["entries"][0]["district"] for m in eng.mentions(t)
-            if m["entries"][0]["level"] == "district" and story.role_of(t, m["pos"], m["end"], title_len) != "origin"]
+    out = []
+    for m in eng.mentions(t):
+        e = m["entries"]
+        if story.role_of(t, m["pos"], m["end"], title_len) == "origin":
+            continue
+        if e[0]["level"] == "district" or (e[0]["level"] == "upazila" and len({x["district"] for x in e}) == 1):    # "Chauddagram police" names Cumilla too
+            out.append(e[0]["district"])
+    return out
 
 
-BUILDING_RE = re.compile(r"\b(court|stadium|hospital|medical college|university|college|school|madrasa|mosque|market|mall|bank|factory|terminal|station|bridge|flyover|"
+BUILDING_RE = re.compile(r"\b(court|stadium|hospital|medical college|university|college|school|madrasa|mosque|market|mall|bank|factory|terminal|station|bridge|flyover|office|"
                          r"tower|building|hotel|cinema|park|jail|prison|airport|port|depot|bhaban|complex)\b|আদালত|স্টেডিয়াম|হাসপাতাল|কলেজ|বিশ্ববিদ্যালয়|মার্কেট|ব্যাংক|কারখানা|"
                          r"টার্মিনাল|স্টেশন|সেতু|ফ্লাইওভার|মার্কেট|ভবন|কারাগার|বিমানবন্দর", re.I)
 COARSE_LEVELS = ("district", "city", "area", "union", "upazila", "highway")
