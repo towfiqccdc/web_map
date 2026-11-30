@@ -173,3 +173,12 @@ performance analysis, e.g. `select date_trunc('day', started_at), sum(new_rows),
 - Nationality words (Afghan, Pakistani, Iranian…) mark a story as foreign.
 - Three or more districts in one story is treated as a round-up (warning, never "verified").
 - The word "office" (passport office, party office) now makes the AI reader check for a building.
+
+## Google Maps check for buildings
+
+For a building named in a story, Gemini is asked once more with the "Grounding with Google Maps" tool switched on: where is this building
+on Google Maps? Its answer counts only if Google Maps returns a place whose name matches the building. The building position then has up to three
+independent sources (Google Maps, OpenStreetMap search, the AI's estimate), each must lie in the named district; two within 5 km of each
+other = confirmed, otherwise the pin gets the ⚠ flag with the reason. Limit: `MAPS_MAX_PER_RUN` (default 15 per run); Google gives 5,000 free
+Maps-grounded requests a month on Gemini 3 and newer models. If Google refuses the tool for the key or region, the job logs it once and
+carries on without it. Outcomes (`maps_confirmed`, `maps_not_found`, `maps_other_place`, `maps_http_*`) appear in the run log and in `news_runs.ai_outcomes`.

@@ -1072,9 +1072,10 @@ BUILDING_RE = re.compile(r"\b(court|stadium|hospital|medical college|university|
 COARSE_LEVELS = ("district", "city", "area", "union", "upazila", "highway")
 
 
-def _ai_building(ans, base_district, geocoder, eng):
+def _ai_building(ans, base_district, geocoder, eng, maps=None):
     """A building or institution the AI found in the story (court, stadium, hospital...), pinned on the building itself.
-    Position = OpenStreetMap search for "<building>, <area>, <district>", checked against the district and against the AI's own estimate."""
+    Up to three independent sources for its position: Google Maps (via Gemini), an OpenStreetMap search, and the AI's own estimate.
+    Each must lie inside the district the story names. Two or more within 5 km of each other = "agree"."""
     b = ans.get("building") if ans else None
     if not b:
         return None
@@ -1089,16 +1090,30 @@ def _ai_building(ans, base_district, geocoder, eng):
     est = (b["lat"], b["lng"]) if b.get("lat") is not None else None
     if est and district and eng and not eng.fits(est[0], est[1], [district]):
         est = None                                                        # the AI's estimate is outside the district it named: ignore it
-    if pt and est:
-        gap = _km(pt[0], pt[1], est[0], est[1])
-        how, spot = ("agree", pt) if gap <= 5 else ("apart", pt)
-        note = f"building position from map search; the AI's estimate is {gap:.1f} km from it"
-    elif pt:
-        how, spot, note = "map", pt, "building position from map search only"
-    elif est:
-        how, spot, note = "ai", est, "building position is the AI's estimate only (map search found nothing)"
-    else:
+    gm = None
+    if maps and (pt or est or district):                                   # Google Maps, only when we have a building to confirm
+        gm = maps(b["name"], b.get("kind"), area, district, pt or est)
+        if gm and gm.get("lat") is not None and district and eng and not eng.fits(gm["lat"], gm["lng"], [district]):
+            gm = None
+    srcs = [("Google Maps", (gm["lat"], gm["lng"])) for _ in [0] if gm and gm.get("lat") is not None] + \
+           ([("map search", pt)] if pt else []) + ([("AI estimate", est)] if est else [])
+    if not srcs:
         return None
+    spot = srcs[0][1]
+    gaps = [_km(spot[0], spot[1], o[0], o[1]) for _, o in srcs[1:]]
+    names = " + ".join(n for n, _ in srcs)
+    if len(srcs) >= 2 and min(gaps) <= 5:
+        how, note = "agree", f"building position confirmed by {names}"
+    elif len(srcs) >= 2:
+        how, note = "apart", f"building position sources disagree ({names}; {min(gaps):.1f} km apart): check it"
+    elif srcs[0][0] == "AI estimate":
+        how, note = "ai", "building position is the AI's estimate only (map search found nothing)"
+    elif srcs[0][0] == "Google Maps":
+        how, note = "maps", "building position from Google Maps only"
+    else:
+        how, note = "map", "building position from map search only"
+    if gm and gm.get("lat") is None and gm.get("title"):
+        note += f"; Google Maps lists \"{gm['title']}\""
     label = f"{b['name']}" + (f" ({b['kind']})" if b.get("kind") else "")
     return {"lat": spot[0], "lng": spot[1], "radius_m": 300, "known": False, "district": district, "name": b["name"], "level": "landmark",
             "place_text": f"{label}, {area + ', ' if area else ''}{district or 'Bangladesh'}", "role": "locative", "ev": ans["evidence"], "evsent": True,
@@ -1111,7 +1126,7 @@ def _ai_loc(ans, geocoder):
     return locs[0] if locs else None
 
 
-def build_rows(items, geocoder, max_age_days, expiry_days, now=None, translator=None, reader=None, known_urls=(), llm=None):
+def build_rows(items, geocoder, max_age_days, expiry_days, now=None, translator=None, reader=None, known_urls=(), llm=None, maps=None):
     """Turn feed items into rows ready for the risk_areas table. Returns (rows, stats)."""
     now = now or dt.datetime.now(dt.timezone.utc)
     stats = {"seen": 0, "too_old": 0, "not_incident": 0, "no_place": 0, "duplicate": 0, "kept": 0, "held": 0, "articles_read": 0, "ai_asked": 0, "ai_rescued": 0, "ai_disagree": 0}
@@ -1168,7 +1183,7 @@ def build_rows(items, geocoder, max_age_days, expiry_days, now=None, translator=
             ai = _ai_loc(ans, geocoder) if ans and not ans.get("abroad") else None
             bld = None
             if ans and not ans.get("abroad") and ans.get("building"):
-                bld = _ai_building(ans, (locs[0].get("district") if locs else None), geocoder, eng)
+                bld = _ai_building(ans, (locs[0].get("district") if locs else None), geocoder, eng, maps)
                 if bld and locs and not any(_km(l["lat"], l["lng"], bld["lat"], bld["lng"]) <= 25 for l in locs if l.get("level") != "highway"):
                     bld = None                                            # the building is nowhere near what the rules found: do not trust either
                     ctx["llm"] = {"agree": False, "where": ans["building"]["name"]}
@@ -1398,7 +1413,26 @@ def main(argv=None):
                     return None
     else:
         log("AI reader off (no GEMINI_API_KEY).")
-    rows, stats = build_rows(items, Geocoder(), max_age, expiry, reader=reader, known_urls=known, llm=llm,
+    maps = None
+    if llm:
+        maps_off, maps_left = [], [int(os.environ.get("MAPS_MAX_PER_RUN", "15"))]
+
+        def maps(name, kind, area, district, near):
+            if maps_off or maps_left[0] <= 0:
+                return None
+            maps_left[0] -= 1
+            time.sleep(4.5)
+            try:
+                got = llm_mod.ask_maps(name, kind, area, district, near, os.environ["GEMINI_API_KEY"], os.environ.get("GEMINI_MODEL") or llm_mod.DEFAULT_MODEL)
+            except llm_mod.RateLimited:
+                maps_off.append(1)
+                return None
+            if got == "unavailable":
+                maps_off.append(1)
+                log("Google Maps lookup through Gemini is not available for this key or region: using map search and the AI estimate only.")
+                return None
+            return got
+    rows, stats = build_rows(items, Geocoder(), max_age, expiry, reader=reader, known_urls=known, llm=llm, maps=maps,
                              translator=Translator(email=os.environ.get("MYMEMORY_EMAIL")))
     log(f"\nFeeds ok: {ok}, failed: {len(failed)}   |   {stats}")
     if llm:
